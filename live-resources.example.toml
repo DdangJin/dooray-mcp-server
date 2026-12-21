@@ -1,0 +1,10 @@
+# Ids for `uv run python scripts/live_check.py --write`. Copy to live-resources.toml (gitignored) and fill in
+# resources made for testing only: the write checks create, change and delete data there, and a task cannot be
+# deleted through the API, so every run leaves one closed task in task_project. Leave a key empty to skip its section.
+
+task_project = ""          # project id: tasks, comments, attachments, milestones, templates
+wiki = ""                  # wiki id (often the test project's wiki): pages, comments, attachments, move, delete
+drive = ""                 # drive id: upload, rename, replace, copy, delete
+calendar = ""              # calendar id: events and the member list (set back to the same list)
+messenger_channel = ""     # channel id: one message is sent, edited and deleted
+mandatory_tag_project = "" # project id with a tag group: its select-one flag is flipped and restored

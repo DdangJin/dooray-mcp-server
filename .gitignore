@@ -9,3 +9,6 @@ build/
 .env
 .env.*
 .DS_Store
+
+# live checks: tenant ids stay local
+live-resources.toml
