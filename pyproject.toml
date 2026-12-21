@@ -2,6 +2,7 @@
 name = "dooray-mcp-server"
 version = "0.1.0"
 description = "MCP server for Dooray (official OpenAPI and IMAP only)"
+readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
