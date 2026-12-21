@@ -1,0 +1,42 @@
+[project]
+name = "dooray-mcp-server"
+version = "0.1.0"
+description = "MCP server for Dooray (official OpenAPI and IMAP only)"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=2.0.0,<3.0.0",
+    "httpx>=0.28.1",
+    "pydantic>=2.11",
+]
+
+[project.scripts]
+dooray-mcp-server = "dooray_mcp.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dooray_mcp"]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# The instructions are prose sent verbatim to the client; one paragraph per line.
+"src/dooray_mcp/instructions.py" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
