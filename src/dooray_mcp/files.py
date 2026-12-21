@@ -162,6 +162,15 @@ class FileGate:
             raise GuardRefusal(f"Output directory does not exist: {parent}.")
         return Path(real)
 
+    def check_output_target(self, output_file: str) -> Path:
+        """Validate ``output_file`` before any expensive work: inside the roots, parent exists, file absent."""
+        target = self._resolve_output(output_file)
+        if os.path.lexists(target):
+            raise GuardRefusal(
+                f"Refusing to overwrite the existing file {target}. Choose a path that does not exist yet."
+            )
+        return target
+
     def _write_new(self, target: Path, payload: bytes) -> None:
         # Last-moment root check inside the write itself, whoever assembled the path.
         if not any(_within(os.fspath(target), r) for r in self.output_roots()):
