@@ -184,7 +184,8 @@ def test_validation_error_names_path_not_value(tmp_path):
 
 def test_exceptions_become_error_results(tmp_path):
     ctx = ctx_for(tmp_path)
-    assert texts(call_tool(ctx, "t_boom", {})) == ["KeyError: 'x'"]
+    boom = texts(call_tool(ctx, "t_boom", {}))
+    assert boom[0] == "KeyError: 'x'" and len(boom) == 2 and boom[1].startswith("[dooray-mcp] This failure looks like")
     refused = call_tool(ctx, "t_refuse", {})
     assert refused.is_error and texts(refused) == ["t_refuse: read the thing first with t_echo(task_id='1')."]
     wrong = call_tool(ctx, "t_wrong", {})

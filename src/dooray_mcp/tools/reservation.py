@@ -8,7 +8,7 @@ import httpx
 from pydantic import Field, StrictBool, StrictStr, ValidationError
 
 from ..context import Context
-from ..errors import DoorayApiError, InputError, ToolError
+from ..errors import DoorayApiError, InputError, ResponseShapeError, ToolError
 from ..registry import Args, flatten_schema, tool
 from ..reply import Reply, list_reply
 
@@ -134,13 +134,13 @@ def _wire(model: Any) -> dict[str, Any]:
 
 def _expect_list(result: Any, what: str) -> list[Any]:
     if not isinstance(result, list):
-        raise ToolError(f"Unexpected response from the reservation service: expected a list of {what}.")
+        raise ResponseShapeError(f"Unexpected response from the reservation service: expected a list of {what}.")
     return result
 
 
 def _expect_object(result: Any, what: str) -> dict[str, Any]:
     if not isinstance(result, dict):
-        raise ToolError(f"Unexpected response from the reservation service: expected a {what} object.")
+        raise ResponseShapeError(f"Unexpected response from the reservation service: expected a {what} object.")
     return result
 
 

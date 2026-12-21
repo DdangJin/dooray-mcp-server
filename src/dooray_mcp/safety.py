@@ -179,7 +179,6 @@ def is_credential_path(path: str | os.PathLike[str]) -> bool:
 # B19-2 / B20: URL checks used by the HTTP layer
 
 _ENCODED_BAD = re.compile(r"%(?:2e|2f|5c)", re.IGNORECASE)
-TRUSTED_HOSTS = frozenset({"api.dooray.com", "file-api.dooray.com"})
 
 
 def reject_suspicious_url(url: str) -> None:
@@ -205,7 +204,18 @@ def url_host(url: str) -> str:
     return unquote(host).rstrip(".").lower()
 
 
-def reject_untrusted_host(url: str, extra_hosts: Iterable[str] = ()) -> None:
+def trusted_hosts(api_base: str) -> frozenset[str]:
+    """Hosts that may receive the token on a redirect: the API host, plus ``file-api.<domain>`` when the API host
+    is ``api.<domain>``. Only the sibling file server is added, never the whole domain, so a tenant name under
+    the same domain is still refused."""
+    host = url_host(api_base)
+    hosts = {host}
+    if host.startswith("api.") and "." in host[4:]:
+        hosts.add("file-api." + host[4:])
+    return frozenset(hosts)
+
+
+def reject_untrusted_host(url: str, allowed: Iterable[str]) -> None:
     """Refuse to carry the token to ``url`` unless it is https on an allowed host (B20-4, D12)."""
     parts = urlsplit(url)
     if parts.scheme.lower() != "https":
@@ -214,9 +224,9 @@ def reject_untrusted_host(url: str, extra_hosts: Iterable[str] = ()) -> None:
             "API token."
         )
     host = url_host(url)
-    allowed = set(TRUSTED_HOSTS) | {h.rstrip(".").lower() for h in extra_hosts if h}
-    if host not in allowed:
+    trusted = sorted({h.rstrip(".").lower() for h in allowed if h})
+    if host not in trusted:
         raise GuardRefusal(
-            f"Refusing to follow the redirect to host '{_preview(host, 80)}': only api.dooray.com and "
-            "file-api.dooray.com are trusted."
+            f"Refusing to follow the redirect to host '{_preview(host, 80)}': only {' and '.join(trusted)} "
+            "(derived from DOORAY_API_BASE) are trusted."
         )

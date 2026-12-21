@@ -676,6 +676,20 @@ def test_production_factory_is_built_from_settings(tmp_path, monkeypatch):
     assert server.connections == 1
 
 
+def test_imap_host_comes_from_settings(tmp_path, monkeypatch):
+    seen = {}
+
+    def connect(host, port, **kw):
+        seen.update(host=host, port=port)
+        raise OSError("refused")
+
+    monkeypatch.setattr(imap_mod.imaplib, "IMAP4_SSL", connect)
+    ctx = make_ctx(Recorder(), tmp_path, imap_username=USER, imap_password=PW, imap_host="imap.gov-dooray.com")
+    result = call_tool(ctx, "mail_folder_list", {})
+    assert result.is_error and "Cannot connect to imap.gov-dooray.com:993" in texts(result)[0]
+    assert seen == {"host": "imap.gov-dooray.com", "port": 993}
+
+
 def test_login_failure_surfaces_as_tool_error(tmp_path):
     server = FakeServer()
     server.login_error = "[AUTHENTICATIONFAILED] Authentication failed."

@@ -10,7 +10,7 @@ from typing import Any
 from pydantic import Field
 
 from ..context import Context
-from ..errors import GuardRefusal, InputError, ToolError
+from ..errors import GuardRefusal, InputError, ResponseShapeError, ToolError
 from ..files import snapshot_stem
 from ..ledger import READ_MARK_TTL, sha256_hex
 from ..registry import Args, NoArgs, tool
@@ -46,8 +46,11 @@ def _ok(result: Any) -> Any:
 
 
 def _token_of(result: Any) -> str:
-    stamp = result.get("updatedAt") if isinstance(result, dict) else None
-    return stamp if isinstance(stamp, str) else ""
+    """Freshness token of an event read: a digest of the whole response. updatedAt alone is not enough: it has
+    one-second resolution, so a second write within the same second leaves it unchanged."""
+    if not isinstance(result, dict):
+        return ""
+    return sha256_hex(json.dumps(result, sort_keys=True, ensure_ascii=False, default=str))
 
 
 def _parse_datetime(value: Any, label: str, tool_name: str) -> datetime:
@@ -296,7 +299,7 @@ EVENT_EXAMPLE = {
 async def calendar_list(ctx: Context, args: NoArgs) -> Reply:
     result = await ctx.http.get(f"{BASE}/calendars")
     if not isinstance(result, list):
-        raise ToolError("calendar_list: unexpected response shape from the calendar list endpoint.")
+        raise ResponseShapeError("calendar_list: unexpected response shape from the calendar list endpoint.")
     return Reply(data=result)
 
 

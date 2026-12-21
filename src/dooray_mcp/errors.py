@@ -21,6 +21,10 @@ class OwnershipMismatch(GuardRefusal):
     """An id does not belong to the parent object the call named."""
 
 
+class ResponseShapeError(ToolError):
+    """A Dooray response did not have the shape this server's code expects (API drift or a server defect)."""
+
+
 class DoorayApiError(ToolError):
     """The Dooray API failed: a non-2xx status, or a 2xx whose header reports failure."""
 

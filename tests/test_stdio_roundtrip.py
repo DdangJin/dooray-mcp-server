@@ -26,5 +26,5 @@ def test_stdio_roundtrip(tmp_path):
     assert init.server_info.name == "dooray-mcp"
     assert init.instructions
     assert {t.name for t in tools.tools} == set(CATALOGUE)
-    assert len(tools.tools) == 113
+    assert len(tools.tools) == len(CATALOGUE)
     assert now.is_error is False

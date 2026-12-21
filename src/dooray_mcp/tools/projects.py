@@ -12,12 +12,12 @@ import httpx
 from pydantic import AliasChoices, Field, PrivateAttr, model_validator
 
 from ..context import Context
-from ..errors import InputError, ToolError
+from ..errors import InputError, ResponseShapeError, ToolError
 from ..registry import Args, NoArgs, tool
 from ..reply import Reply, list_reply
 from ..safety import check_id
 from ..text import MARKDOWN, read_view, sanitize_for_prose, write_form
-from ._tags import project_tags
+from ._tags import forget_project_tags, project_tags
 
 log = logging.getLogger(__name__)
 
@@ -177,7 +177,7 @@ class ProjectGetArgs(Args):
 async def project_get(ctx: Context, args: ProjectGetArgs) -> Reply:
     result = await ctx.http.get(_base(args.project_id))
     if not isinstance(result, dict):
-        raise ToolError("project_get: Unexpected response shape from the project detail endpoint.")
+        raise ResponseShapeError("project_get: Unexpected response shape from the project detail endpoint.")
     return Reply(data=await _with_tag_groups(ctx, result, args.project_id))
 
 
@@ -246,7 +246,7 @@ async def project_find(ctx: Context, args: ProjectFindArgs) -> Reply:
 async def project_category_list(ctx: Context, args: NoArgs) -> Reply:
     rows, total = await ctx.http.get_page("/project/v1/project-categories")
     if not isinstance(rows, list):
-        raise ToolError("project_category_list: Unexpected response shape from the project category endpoint.")
+        raise ResponseShapeError("project_category_list: Unexpected response shape from the project category endpoint.")
     return list_reply(rows, total)
 
 
@@ -507,7 +507,9 @@ async def member_group_list(ctx: Context, args: MemberGroupListArgs) -> Reply:
         f"{_base(args.project_id)}/member-groups", params={"page": args.page, "size": args.size}
     )
     if not isinstance(rows, list):
-        raise ToolError("member_group_list: Unexpected response shape from the member group endpoint: expected a list.")
+        raise ResponseShapeError(
+            "member_group_list: Unexpected response shape from the member group endpoint: expected a list."
+        )
     if rows and isinstance(rows[0], list):  # the endpoint wraps the list one level deeper: [[{...}]]
         rows = rows[0]
     return list_reply(rows, total)
@@ -529,7 +531,7 @@ class MemberGroupGetArgs(Args):
 async def member_group_get(ctx: Context, args: MemberGroupGetArgs) -> Reply:
     result = await ctx.http.get(f"{_base(args.project_id)}/member-groups/{args.member_group_id}")
     if not isinstance(result, dict):
-        raise ToolError(
+        raise ResponseShapeError(
             "member_group_get: Unexpected response shape from the member group endpoint: expected an object."
         )
     return Reply(data=result)
@@ -836,7 +838,9 @@ async def template_update(ctx: Context, args: TemplateUpdateArgs) -> Reply:
     pid = args.project_id
     current = await ctx.http.get(f"{_base(pid)}/templates/{args.template_id}")
     if not isinstance(current, dict):
-        raise ToolError("template_update: Unexpected response shape from the template endpoint; nothing was changed.")
+        raise ResponseShapeError(
+            "template_update: Unexpected response shape from the template endpoint; nothing was changed."
+        )
 
     payload: dict[str, Any] = {}
     name = t.templateName if t.templateName is not None else current.get("templateName")
@@ -977,13 +981,65 @@ class TagCreateArgs(Args):
     description=(
         "Create a tag in a project. Write 'group:tag' (no space after the colon) to put it in a tag group; reads "
         "show 'group: tag' with a space, and whether pasting that read form also assigns the group is not "
-        "confirmed. Cannot set a group's mandatory or select-one flags. Renaming, recoloring and deleting tags is "
-        "not supported: do it in the Dooray web UI. Returns the API result, normally the new tag's id."
+        "confirmed. A group's mandatory and select-one flags are set with tag_group_update. Renaming, recoloring "
+        "and deleting tags is not supported: do it in the Dooray web UI. Returns the API result, normally the new "
+        "tag's id."
     ),
 )
 async def tag_create(ctx: Context, args: TagCreateArgs) -> Reply:
     result = await ctx.http.post(f"{_base(args.project_id)}/tags", json={"name": args.name, "color": args.color})
     return _written(result)
+
+
+class TagGroupUpdateArgs(Args):
+    project_id: str = Field(description=_PROJECT_ID)
+    tag_group_id: str = Field(description="Tag group id: tagGroup.id of a tag in tag_list.")
+    mandatory: bool | None = Field(
+        None, description="true: every new task must carry a tag of this group. Omitted, left unchanged."
+    )
+    select_one: bool | None = Field(
+        None, description="true: a task may carry only one tag of this group. Omitted, left unchanged."
+    )
+
+
+@tool(
+    "tag_group_update",
+    kind="write",
+    idempotent=True,
+    description=(
+        "Set a project tag group's mandatory and/or select-one flag; a flag that is not passed keeps its value. The "
+        "group must have at least one tag (groups are found through tag_list). Cannot rename the group or change "
+        "its tags. Returns the flags before and after."
+    ),
+)
+async def tag_group_update(ctx: Context, args: TagGroupUpdateArgs) -> Reply:
+    tool_name = "tag_group_update"
+    body: dict[str, bool] = {}
+    if args.mandatory is not None:
+        body["mandatory"] = args.mandatory
+    if args.select_one is not None:
+        body["selectOne"] = args.select_one
+    if not body:
+        raise InputError(f"{tool_name}: Pass mandatory or select_one (or both); nothing was sent.")
+    gid = args.tag_group_id.strip()
+    tags = await project_tags(ctx, args.project_id, refresh=True)
+    group = next(
+        (t["tagGroup"] for t in tags if isinstance(t.get("tagGroup"), dict) and str(t["tagGroup"].get("id")) == gid),
+        None,
+    )
+    if group is None:
+        raise InputError(
+            f"{tool_name}: No tag of project '{args.project_id}' belongs to tag group '{gid}', so it was not updated. "
+            "Find the group id as tagGroup.id in tag_list."
+        )
+    before = {"mandatory": group.get("mandatory"), "selectOne": group.get("selectOne")}
+    try:
+        await ctx.http.put(f"{_base(args.project_id)}/tag-groups/{gid}", json=body)
+    finally:
+        forget_project_tags(ctx, args.project_id)
+    return Reply(
+        data={"tagGroupId": gid, "name": group.get("name"), "before": before, "after": {**before, **body}}
+    )
 
 
 # ---------------------------------------------------------------------------

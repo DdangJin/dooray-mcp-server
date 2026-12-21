@@ -349,13 +349,15 @@ def test_event_list_rejects_bad_dates_and_comma_ids_without_http(tmp_path):
 # ---------------------------------------------------------------------------
 # event_get (B1 read side, B9 read direction)
 
-def test_event_get_reads_event_and_records_updated_at(tmp_path):
-    rec = Recorder({f"GET {EVENT_PATH}": api_ok(detail())})
+def test_event_get_reads_event_and_records_a_stable_read_mark(tmp_path):
+    rec = Recorder({f"GET {EVENT_PATH}": lambda r: api_ok(detail())})
     ctx = make_ctx(rec, tmp_path)
     res = call_tool(ctx, "event_get", {"calendar_id": CAL, "event_id": EID})
     assert not res.is_error
     assert rec.calls() == [f"GET {EVENT_PATH}"]
-    assert ctx.ledger.recall("event", f"{CAL}:{EID}") == UPDATED
+    first = ctx.ledger.recall("event", f"{CAL}:{EID}")
+    call_tool(ctx, "event_get", {"calendar_id": CAL, "event_id": EID})
+    assert first and ctx.ledger.recall("event", f"{CAL}:{EID}") == first
 
 
 def test_event_get_accepts_recurring_occurrence_id(tmp_path):
@@ -388,7 +390,7 @@ def test_event_get_without_updated_at_still_counts_as_read(tmp_path):
     rec = Recorder({f"GET {EVENT_PATH}": api_ok({"id": EID, "subject": "S"})})
     ctx = make_ctx(rec, tmp_path)
     call_tool(ctx, "event_get", {"calendar_id": CAL, "event_id": EID})
-    assert ctx.ledger.recall("event", f"{CAL}:{EID}") == ""
+    assert ctx.ledger.recall("event", f"{CAL}:{EID}") is not None
 
 
 # ---------------------------------------------------------------------------
@@ -586,6 +588,20 @@ def test_event_update_refuses_stale_event_clears_read_and_blocks_resend(tmp_path
     assert srv.writes() == [f"PUT {EVENT_PATH}"]
 
 
+def test_an_edit_within_the_same_second_is_still_stale(tmp_path):
+    # Dooray's updatedAt has one-second resolution: two writes in the same second leave it unchanged.
+    srv = EventServer()
+    ctx = srv.ctx(tmp_path)
+    read(ctx)
+    srv.state["subject"] = "Changed by someone else in the same second"
+    assert "modified by someone else" in errored(update(ctx, update_event(subject="Mine")))
+    read(ctx)
+    srv.state["location"] = "moved in the same second"
+    msg = errored(call_tool(ctx, "event_delete", {"calendar_id": CAL, "event_id": EID}))
+    assert "modified by someone else" in msg
+    assert srv.writes() == []
+
+
 def test_event_update_force_skips_checks_and_saves_snapshot(tmp_path):
     srv = EventServer()
     ctx = srv.ctx(tmp_path)
@@ -646,8 +662,9 @@ def test_event_update_whole_from_this_without_rule_refused_on_series_allowed_on_
     assert "recurrenceRule" in msg and "force does not skip" in msg
     assert srv.writes() == []
     assert ctx.ledger.recall("event", f"{CAL}:{EID}") is not None
-    # the same call is fine on a single event (recurrenceType none)
+    # the same call is fine on a single event (recurrenceType none), read again after that change
     srv.state["recurrenceType"] = "none"
+    read(ctx)
     res = update(ctx, event, update_type="wholeFromThis")
     assert not res.is_error, texts(res)
     assert srv.rec.requests[-1].url.params["updateType"] == "wholeFromThis"

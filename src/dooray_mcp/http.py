@@ -15,7 +15,7 @@ from urllib.parse import unquote_plus, urljoin, urlsplit
 import httpx
 
 from .errors import DoorayApiError, ToolError
-from .safety import reject_suspicious_url, reject_untrusted_host, scan_outbound, url_host
+from .safety import reject_suspicious_url, reject_untrusted_host, scan_outbound, trusted_hosts
 from .settings import Settings
 
 log = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ class DoorayHttp:
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.settings = settings
         self._base = settings.api_base.rstrip("/")
-        self._extra_hosts = (url_host(self._base),)
+        self._trusted = trusted_hosts(self._base)
         self._client = httpx.AsyncClient(
             transport=transport,
             timeout=httpx.Timeout(30.0, connect=10.0),
@@ -161,7 +161,7 @@ class DoorayHttp:
         if not location:
             raise ToolError("Redirect response had no Location header.")
         target = urljoin(current, location)
-        reject_untrusted_host(target, self._extra_hosts)
+        reject_untrusted_host(target, self._trusted)
         reject_suspicious_url(target)
         return target
 

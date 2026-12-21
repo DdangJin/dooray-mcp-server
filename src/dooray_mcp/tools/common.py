@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from ..context import Context
-from ..errors import DoorayApiError, ToolError
+from ..errors import DoorayApiError, ResponseShapeError, ToolError
 from ..registry import Args, NoArgs, tool
 from ..reply import Reply, list_reply
 from ..safety import check_id
@@ -221,7 +221,7 @@ class ContactListArgs(Args):
 
 def _require_list(result: Any, method_path: str) -> list[Any]:
     if not isinstance(result, list):
-        raise ToolError(f"Unexpected response shape from {method_path}: expected a list.")
+        raise ResponseShapeError(f"Unexpected response shape from {method_path}: expected a list.")
     return result
 
 
@@ -254,7 +254,7 @@ class ContactGetArgs(Args):
 async def contact_get(ctx: Context, args: ContactGetArgs) -> Reply:
     result = await ctx.http.get(f"{_CONTACTS}/{args.contact_id}")
     if not isinstance(result, dict):
-        raise ToolError(f"Unexpected response shape from GET {_CONTACTS}/{{id}}: expected an object.")
+        raise ResponseShapeError(f"Unexpected response shape from GET {_CONTACTS}/{{id}}: expected an object.")
     return Reply(data=result)
 
 

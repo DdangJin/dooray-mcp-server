@@ -11,6 +11,7 @@ from dooray_mcp.safety import (
     reject_suspicious_url,
     reject_untrusted_host,
     scan_outbound,
+    trusted_hosts,
 )
 
 
@@ -148,10 +149,31 @@ def test_normal_paths_pass():
 )
 def test_untrusted_redirects(url, match):
     with pytest.raises(GuardRefusal, match=match):
-        reject_untrusted_host(url)
+        reject_untrusted_host(url, trusted_hosts("https://api.dooray.com"))
 
 
 def test_trusted_redirect_hosts():
-    reject_untrusted_host("https://file-api.dooray.com/x")
-    reject_untrusted_host("https://API.dooray.com./x")
-    reject_untrusted_host("https://mock.test/x", extra_hosts=("mock.test",))
+    allowed = trusted_hosts("https://api.dooray.com")
+    reject_untrusted_host("https://file-api.dooray.com/x", allowed)
+    reject_untrusted_host("https://API.dooray.com./x", allowed)
+
+
+@pytest.mark.parametrize(
+    "base, hosts",
+    [
+        ("https://api.dooray.com", {"api.dooray.com", "file-api.dooray.com"}),
+        ("https://api.gov-dooray.com", {"api.gov-dooray.com", "file-api.gov-dooray.com"}),
+        ("https://API.Dooray.CO.KR", {"api.dooray.co.kr", "file-api.dooray.co.kr"}),
+        ("https://dooray.example.com", {"dooray.example.com"}),
+        ("https://10.0.0.5:8443", {"10.0.0.5"}),
+    ],
+)
+def test_trusted_hosts_follow_the_api_base(base, hosts):
+    assert trusted_hosts(base) == frozenset(hosts)
+
+
+def test_a_non_default_api_base_does_not_trust_the_default_file_server():
+    allowed = trusted_hosts("https://api.gov-dooray.com")
+    reject_untrusted_host("https://file-api.gov-dooray.com/x", allowed)
+    with pytest.raises(GuardRefusal, match="file-api.gov-dooray.com"):
+        reject_untrusted_host("https://file-api.dooray.com/x", allowed)

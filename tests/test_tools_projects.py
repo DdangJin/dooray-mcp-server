@@ -792,3 +792,51 @@ def test_transport_failure_in_member_name_lookup_gives_null_name(tmp_path):
     )
     assert not result.is_error
     assert body_of(result)["name"] is None
+
+
+# -- tag_group_update ---------------------------------------------------------------------
+
+GROUP = "9000000000000000040"
+
+
+def _group_tags(mandatory=True, select_one=False):
+    group = {"id": GROUP, "name": "kind", "mandatory": mandatory, "selectOne": select_one}
+    return api_ok([
+        {"id": TAG1, "name": "kind:bug", "tagGroup": group},
+        {"id": TAG2, "name": "plain", "tagGroup": None},
+    ])
+
+
+def test_tag_group_update_sends_only_the_given_flag_and_reports_the_previous_values(tmp_path):
+    routes = {f"GET {BASE}/tags": _group_tags(), f"PUT {BASE}/tag-groups/{GROUP}": api_ok(None)}
+    rec, result = run(tmp_path, routes, "tag_group_update",
+                      {"project_id": PID, "tag_group_id": GROUP, "select_one": True})
+    data = body_of(result)
+    assert sent(rec) == {"selectOne": True}
+    assert data == {"tagGroupId": GROUP, "name": "kind", "before": {"mandatory": True, "selectOne": False},
+                    "after": {"mandatory": True, "selectOne": True}}
+
+
+def test_tag_group_update_refreshes_the_cached_tags_used_by_task_create(tmp_path):
+    from dooray_mcp.tools._tags import project_tags
+
+    routes = {f"GET {BASE}/tags": _group_tags(), f"PUT {BASE}/tag-groups/{GROUP}": api_ok(None)}
+    rec = Recorder(routes)
+    ctx = make_ctx(rec, tmp_path)
+    import asyncio
+
+    asyncio.run(project_tags(ctx, PID))
+    call_tool(ctx, "tag_group_update", {"project_id": PID, "tag_group_id": GROUP, "mandatory": False})
+    before = len(rec.requests)
+    asyncio.run(project_tags(ctx, PID))
+    assert len(rec.requests) == before + 1
+
+
+def test_tag_group_update_refuses_no_flags_and_an_unknown_group(tmp_path):
+    routes = {f"GET {BASE}/tags": _group_tags()}
+    rec, result = run(tmp_path, routes, "tag_group_update", {"project_id": PID, "tag_group_id": GROUP})
+    assert result.is_error and "mandatory or select_one" in texts(result)[0] and rec.requests == []
+    rec, result = run(tmp_path, routes, "tag_group_update",
+                      {"project_id": PID, "tag_group_id": "9000000000000000049", "mandatory": True})
+    assert result.is_error and "tag_list" in texts(result)[0]
+    assert not any(r.method == "PUT" for r in rec.requests)

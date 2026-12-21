@@ -581,6 +581,48 @@ async def drive_file_move(ctx: Context, args: DriveFileMoveArgs) -> Reply:
     return Reply(data=_done(result), notices=notices)
 
 
+class DriveFileCopyArgs(Args):
+    file_id: str = Field(description="File id to copy.")
+    destination_folder_id: str = Field(
+        description=(
+            "Folder to copy into (the same kind of id as parent_id). The root folder id comes from "
+            "drive_file_list(sub_types='root')."
+        )
+    )
+    drive_id: str | None = Field(None, description="Drive holding the file; omitted, it is looked up from the file.")
+    destination_drive_id: str | None = Field(
+        None,
+        description=(
+            "Drive of the destination folder; omitted, the file's own drive. Copying into another drive is "
+            "documented by Dooray but was not exercised by this server's live checks."
+        ),
+    )
+
+
+@tool(
+    "drive_file_copy",
+    kind="write",
+    idempotent=False,
+    description=(
+        "Copy a drive file into a folder; the original stays where it is. The API returns no id for the copy: "
+        "find it with drive_file_list on the destination folder. Each call makes another copy."
+    ),
+)
+async def drive_file_copy(ctx: Context, args: DriveFileCopyArgs) -> Reply:
+    notices: list[str] = []
+    drive_id = await resolve_drive(ctx, args.file_id, args.drive_id, tool="drive_file_copy", notices=notices)
+    destination_drive = (args.destination_drive_id or "").strip() or drive_id
+    result = await ctx.http.post(
+        f"{_file_path(drive_id, args.file_id)}/copy",
+        json={"destinationDriveId": destination_drive, "destinationFileId": args.destination_folder_id},
+    )
+    notices.append(
+        "The copy's id is not in the API response: list the destination folder with drive_file_list "
+        f"(drive_id='{destination_drive}', parent_id='{args.destination_folder_id}') to find it."
+    )
+    return Reply(data=_done(result), notices=notices)
+
+
 class DriveFolderCreateArgs(Args):
     drive_id: str = Field(description="Target drive id.")
     parent_id: str = Field(description="Parent folder id; the root folder id to create at the top level.")

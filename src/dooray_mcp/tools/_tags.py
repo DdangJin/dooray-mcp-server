@@ -41,6 +41,11 @@ async def project_tags(ctx: Context, project_id: str, *, refresh: bool = False) 
     return tags
 
 
+def forget_project_tags(ctx: Context, project_id: str) -> None:
+    """Drop the cached tag list, so the next mandatory-group check reads the groups again."""
+    ctx.ledger.forget(_CACHE_KIND, project_id)
+
+
 def _norm(s: str) -> str:
     return _COLON.sub(":", s.strip()).casefold()
 

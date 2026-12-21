@@ -12,7 +12,7 @@ from typing import Any, Literal
 from pydantic import AliasChoices, Field
 
 from ..context import Context
-from ..errors import DoorayApiError, GuardRefusal, InputError, OwnershipMismatch, ToolError
+from ..errors import DoorayApiError, GuardRefusal, InputError, OwnershipMismatch, ResponseShapeError, ToolError
 from ..files import snapshot_stem, source_notice
 from ..ledger import READ_MARK_TTL, sha256_hex
 from ..registry import Args, NoArgs, tool
@@ -80,7 +80,7 @@ def _page_path(wiki_id: str, page_id: str, *rest: str) -> str:
 
 def _require_list(result: Any, what: str) -> list[Any]:
     if not isinstance(result, list):
-        raise ToolError(f"Unexpected response: the {what} was not an array.")
+        raise ResponseShapeError(f"Unexpected response: the {what} was not an array.")
     return result
 
 
@@ -615,6 +615,218 @@ async def wiki_page_update(ctx: Context, args: PageUpdateArgs) -> Reply:
         data={"pageId": pid, "wikiId": ref.wiki_id, "bodyUpdated": body_updated, "subjectUpdated": subject_updated},
         notices=notices,
     )
+
+
+async def _scoped_page(ctx: Context, ref: WikiRef, tool_name: str) -> dict[str, Any]:
+    """GET the page under ``ref.wiki_id``; a 404 becomes the moved-page or ownership error."""
+    try:
+        page = await ctx.http.get(_page_path(ref.wiki_id, ref.page_id))
+    except DoorayApiError as exc:
+        if exc.status == 404:
+            await raise_for_wiki_404(ctx, ref, exc, tool=tool_name)
+        raise
+    if not isinstance(page, dict):
+        raise ResponseShapeError(f"{tool_name}: Unexpected response: the page lookup returned no page object.")
+    remember_owner(ctx, ref.page_id, page.get("wikiId"))
+    return page
+
+
+class PageDeleteArgs(Args):
+    url_params = frozenset({"page_id"})
+    page_id: str = Field(description=_PAGE_ID_DESC)
+    wiki_id: str | None = Field(None, description=_WIKI_ID_OPTIONAL)
+    force: bool = Field(
+        False,
+        description=(
+            "Delete without a prior wiki_page_get and even if the page changed since that read. Does NOT skip the "
+            "root-page refusal or the wiki ownership check."
+        ),
+    )
+
+
+@tool(
+    "wiki_page_delete",
+    kind="destructive",
+    idempotent=True,
+    description=(
+        "Delete one wiki page. The API has no restore, so the page must have been read with wiki_page_get in this "
+        "session and be unchanged since, unless force=true; its body is saved to a scratch file first and the path "
+        "is returned. Child pages are not deleted: the server re-attaches them under the deleted page's parent, and "
+        "the response says how many moved. The wiki's root page is refused. Attachments and comments go with the "
+        "page."
+    ),
+)
+async def wiki_page_delete(ctx: Context, args: PageDeleteArgs) -> Reply:
+    tool_name = "wiki_page_delete"
+    ref = await resolve_wiki(ctx, args.page_id, args.wiki_id, tool=tool_name)
+    pid = ref.page_id
+    page = await _scoped_page(ctx, ref, tool_name)
+    if page.get("root"):
+        raise GuardRefusal(
+            f"{tool_name}: Page '{pid}' is the root page of wiki '{ref.wiki_id}'; it was NOT deleted. force=true does "
+            "not skip this check."
+        )
+    owner = str(page.get("wikiId") or ref.wiki_id)
+    mime, raw = _body_parts(page)
+    if not args.force:
+        mark = ctx.ledger.recall(PAGE_READ, f"{owner}:{pid}")
+        if mark is None:
+            raise GuardRefusal(
+                f"{tool_name}: Refusing to delete page '{pid}': deletion cannot be undone through the API. Read it "
+                "first with wiki_page_get so you know what is removed, or pass force=true."
+            )
+        if mark.get("digest") != sha256_hex(raw.rstrip("\n")):
+            raise GuardRefusal(
+                f"{tool_name}: Page '{pid}' changed since it was read (version {mark.get('version')} -> "
+                f"{page.get('version')}); it was NOT deleted. Read it again with wiki_page_get, or pass force=true."
+            )
+    snapshot = ctx.files.snapshot_or_none(read_view(raw, mime, inline=False), snapshot_stem("wiki-page", pid), ".md")
+    if snapshot is None and not args.force:
+        raise GuardRefusal(
+            f"{tool_name}: The page body could not be saved to the scratch directory first (see server logs), so "
+            f"page '{pid}' was NOT deleted. Pass force=true to delete without the saved copy."
+        )
+    children = await ctx.http.get(f"{_WIKIS}/{owner}/pages", params={"parentPageId": pid})
+    child_count = len(children) if isinstance(children, list) else 0
+    try:
+        await ctx.http.delete(_page_path(ref.wiki_id, pid))
+    except DoorayApiError as exc:
+        if exc.status == 404:
+            await raise_for_wiki_404(ctx, ref, exc, tool=tool_name)
+        raise
+    ctx.ledger.forget(PAGE_READ, f"{owner}:{pid}")
+    ctx.ledger.forget(PAGE_LAST_WIKI, pid)
+    forget_owner(ctx, pid)
+    parent = page.get("parentPageId")
+    notices: list[str] = []
+    if snapshot is not None:
+        notices.append(f"The deleted page's body ({snapshot.stat().st_size} bytes) was saved to {snapshot}.")
+    else:
+        notices.append("force=true: the deleted page's body could not be saved first (see server logs).")
+    if child_count:
+        notices.append(
+            f"{child_count} child page(s) were not deleted; the server re-attaches them under page '{parent}', the "
+            "deleted page's parent."
+        )
+    return Reply(
+        data={
+            "pageId": pid,
+            "wikiId": owner,
+            "deleted": True,
+            "childCount": child_count,
+            "childrenMovedTo": parent,
+            "snapshot": str(snapshot) if snapshot is not None else None,
+        },
+        notices=notices,
+    )
+
+
+class PageMoveArgs(Args):
+    url_params = frozenset({"page_id"})
+    page_id: str = Field(description=_PAGE_ID_DESC)
+    target_parent_page_id: str = Field(
+        description="Numeric id of the page to become the new parent (in target_wiki_id when that is given)."
+    )
+    wiki_id: str | None = Field(None, description=_WIKI_ID_OPTIONAL)
+    target_wiki_id: str | None = Field(
+        None,
+        description=(
+            "Wiki to move the page into. Omitted, the page stays in its wiki. Moving between wikis is documented by "
+            "Dooray but was not exercised by this server's live checks."
+        ),
+    )
+    with_children: bool | None = Field(
+        None,
+        description=(
+            "true moves the page with its child pages (the API default when omitted); false moves the page alone and "
+            "leaves its children where they are."
+        ),
+    )
+    before_page_id: str | None = Field(
+        None,
+        description=(
+            "Sibling order under the new parent: a sibling page id places the page right after it, '0' places it "
+            "first. Omitted, the order is left to the server."
+        ),
+    )
+
+
+_MAX_ANCESTORS = 100
+
+
+async def _is_inside(ctx: Context, wiki_id: str, page_id: str, target: str, tool_name: str) -> bool:
+    """True when ``target`` is ``page_id`` or one of its descendants (walks the target's parent chain)."""
+    current: str | None = target
+    for _ in range(_MAX_ANCESTORS):
+        if current is None:
+            return False
+        if current == page_id:
+            return True
+        node = await ctx.http.get(_page_path(wiki_id, current))
+        if not isinstance(node, dict) or node.get("root"):
+            return False
+        parent = node.get("parentPageId")
+        current = str(parent) if parent else None
+    raise ToolError(f"{tool_name}: The target's parent chain is deeper than {_MAX_ANCESTORS} pages; nothing was moved.")
+
+
+@tool(
+    "wiki_page_move",
+    kind="write",
+    idempotent=True,
+    description=(
+        "Move a wiki page under another parent page, optionally into another wiki and to a given sibling position. "
+        "Child pages move along unless with_children=false. Moving a page under itself or one of its own "
+        "descendants is refused. Attachments, comments and the page id are kept. After the call the page is read "
+        "back and the response reports the parent it really has. Does not change the title or body (use "
+        "wiki_page_update)."
+    ),
+)
+async def wiki_page_move(ctx: Context, args: PageMoveArgs) -> Reply:
+    tool_name = "wiki_page_move"
+    ref = await resolve_wiki(ctx, args.page_id, args.wiki_id, tool=tool_name)
+    pid = ref.page_id
+    target = _plain_digits("target_parent_page_id", args.target_parent_page_id, tool_name)
+    target_wiki = (
+        _plain_digits("target_wiki_id", args.target_wiki_id, tool_name)
+        if args.target_wiki_id and args.target_wiki_id.strip()
+        else None
+    )
+    before = None
+    if args.before_page_id is not None and args.before_page_id.strip():
+        before = _plain_digits("before_page_id", args.before_page_id, tool_name)
+    same_wiki = target_wiki is None or target_wiki == ref.wiki_id
+    if same_wiki and await _is_inside(ctx, ref.wiki_id, pid, target, tool_name):
+        raise InputError(
+            f"{tool_name}: Page '{target}' is page '{pid}' or one of its descendants; a page cannot be moved under "
+            "itself. Nothing was moved."
+        )
+    body: dict[str, Any] = {"targetParentPageId": target}
+    if target_wiki is not None:
+        body["targetWikiId"] = target_wiki
+    if args.with_children is not None:
+        body["withChildren"] = args.with_children
+    if before is not None:
+        body["beforePageId"] = before
+    try:
+        await ctx.http.post(_page_path(ref.wiki_id, pid, "move"), json=body)
+    except DoorayApiError as exc:
+        if exc.status == 404:
+            await raise_for_wiki_404(ctx, ref, exc, tool=tool_name)
+        raise
+    forget_owner(ctx, pid)
+    where = target_wiki or ref.wiki_id
+    after = await ctx.http.get(_page_path(where, pid))
+    parent = after.get("parentPageId") if isinstance(after, dict) else None
+    parent = str(parent) if parent is not None else None
+    if isinstance(after, dict):
+        remember_owner(ctx, pid, after.get("wikiId"))
+    moved = parent == target
+    notices = [] if moved else [
+        f"{tool_name}: The server accepted the move, but reading page '{pid}' back shows it is NOT under "
+        f"'{target}' (its parent is '{parent}'). Check the ids and the target wiki with wiki_page_get."
+    ]
+    return Reply(data={"pageId": pid, "wikiId": where, "parentPageId": parent, "moved": moved}, notices=notices)
 
 
 # ---------------------------------------------------------------------------

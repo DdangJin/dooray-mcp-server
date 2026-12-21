@@ -173,6 +173,27 @@ def test_download_refuses_bad_redirects(tmp_path, location, match):
     assert len(rec.requests) == 1
 
 
+def test_another_cloud_sends_to_its_api_host_and_follows_its_own_file_server(tmp_path):
+    seen = []
+    gov_file = "https://file-api.gov-dooray.com/download/9000000000000000002"
+
+    def handler(request):
+        seen.append(str(request.url))
+        if request.url.host == "api.gov-dooray.com":
+            return httpx.Response(307, headers={"location": gov_file})
+        return httpx.Response(200, content=b"x", headers={"content-disposition": "attachment; filename=a.txt"})
+
+    ctx = make_ctx(handler, tmp_path, api_base="https://api.gov-dooray.com")
+    assert run(ctx.http.download("/drive/v1/drives/1/files/2", params={"media": "raw"})).content == b"x"
+    assert seen == ["https://api.gov-dooray.com/drive/v1/drives/1/files/2?media=raw", gov_file]
+    seen.clear()
+    ctx = make_ctx(lambda r: (seen.append(str(r.url)), httpx.Response(307, headers={"location": FILE_API}))[1],
+                   tmp_path, api_base="https://api.gov-dooray.com")
+    with pytest.raises(GuardRefusal, match="file-api.dooray.com"):
+        run(ctx.http.download("/drive/v1/drives/1/files/2", params={"media": "raw"}))
+    assert len(seen) == 1
+
+
 def test_download_redirect_without_location(tmp_path):
     ctx = make_ctx(lambda r: httpx.Response(302), tmp_path)
     with pytest.raises(ToolError, match="no Location"):

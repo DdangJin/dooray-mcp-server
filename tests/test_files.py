@@ -196,6 +196,34 @@ def test_settings_from_env(tmp_path):
     assert "tok" not in repr(s)
 
 
+def test_settings_hosts_default_to_the_public_cloud():
+    s = Settings.from_env({}, "t")
+    assert (s.api_base, s.imap_host) == ("https://api.dooray.com", "imap.dooray.com")
+
+
+def test_settings_hosts_from_env():
+    env = {"DOORAY_API_BASE": " https://API.gov-dooray.com/ ", "DOORAY_IMAP_HOST": "IMAP.gov-dooray.com"}
+    s = Settings.from_env(env, "t")
+    assert (s.api_base, s.imap_host) == ("https://api.gov-dooray.com", "imap.gov-dooray.com")
+
+
+@pytest.mark.parametrize(
+    "env, match",
+    [
+        ({"DOORAY_API_BASE": "http://api.gov-dooray.com"}, "DOORAY_API_BASE"),
+        ({"DOORAY_API_BASE": "https://api.gov-dooray.com/v1"}, "DOORAY_API_BASE"),
+        ({"DOORAY_API_BASE": "https://user@api.gov-dooray.com"}, "DOORAY_API_BASE"),
+        ({"DOORAY_API_BASE": "https://api.gov-dooray.com?x=1"}, "DOORAY_API_BASE"),
+        ({"DOORAY_API_BASE": "api.gov-dooray.com"}, "DOORAY_API_BASE"),
+        ({"DOORAY_IMAP_HOST": "imap.gov-dooray.com:993"}, "DOORAY_IMAP_HOST"),
+        ({"DOORAY_IMAP_HOST": "https://imap.gov-dooray.com"}, "DOORAY_IMAP_HOST"),
+    ],
+)
+def test_settings_refuse_malformed_hosts(env, match):
+    with pytest.raises(ValueError, match=match):
+        Settings.from_env(env, "t")
+
+
 # -- B17 -------------------------------------------------------------------------
 
 

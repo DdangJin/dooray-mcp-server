@@ -9,7 +9,7 @@ import httpx
 from pydantic import Field, StrictInt
 
 from ..context import Context
-from ..errors import DoorayApiError, GuardRefusal, InputError, ToolError
+from ..errors import DoorayApiError, GuardRefusal, InputError, ResponseShapeError, ToolError
 from ..registry import Args, NoArgs, tool
 from ..reply import Reply
 from ..safety import check_id
@@ -74,7 +74,7 @@ def _slim_channel(channel: Any) -> Any:
 async def channel_list(ctx: Context, args: NoArgs) -> Reply:
     result = await ctx.http.get(f"{BASE}/channels")
     if not isinstance(result, list):
-        raise ToolError("Unexpected response from the messenger service: expected a list of channels.")
+        raise ResponseShapeError("Unexpected response from the messenger service: expected a list of channels.")
     return Reply(data=[_slim_channel(c) for c in result])
 
 
@@ -297,7 +297,7 @@ async def message_list(ctx: Context, args: MessageListArgs) -> Reply:
         requests += 1
         if not isinstance(page, list):
             if requests == 1:
-                raise ToolError("Unexpected response from the messenger service: expected a list of messages.")
+                raise ResponseShapeError("Unexpected response from the messenger service: expected a list of messages.")
             failure = "unexpected response shape"
             break
         if not page:

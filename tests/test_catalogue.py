@@ -69,6 +69,7 @@ CATALOGUE = {
     "tag_list": "read",
     "tag_get": "read",
     "tag_create": "write",
+    "tag_group_update": "write",
     "milestone_list": "read",
     "milestone_get": "read",
     "milestone_create": "write",
@@ -83,6 +84,7 @@ CATALOGUE = {
     "drive_file_delete": "destructive",
     "drive_file_replace": "destructive",
     "drive_file_move": "write",
+    "drive_file_copy": "write",
     "drive_folder_create": "write",
     "drive_link_list": "read",
     "drive_link_get": "read",
@@ -95,6 +97,8 @@ CATALOGUE = {
     "wiki_page_get": "read",
     "wiki_page_create": "write",
     "wiki_page_update": "write",
+    "wiki_page_move": "write",
+    "wiki_page_delete": "destructive",
     "wiki_file_upload": "write",
     "wiki_file_delete": "destructive",
     "wiki_comment_list": "read",
@@ -135,7 +139,7 @@ def _walk(node):
 
 
 def test_registry_matches_catalogue():
-    assert len(CATALOGUE) == 113
+    assert len(CATALOGUE) == 117
     assert set(REGISTRY) == set(CATALOGUE)
 
 

@@ -2,7 +2,8 @@
 
 [Dooray](https://dooray.com) 의 업무·위키·드라이브·캘린더·메신저·메일을 다루는 [MCP](https://modelcontextprotocol.io) 서버다.
 
-- Dooray 공식 OpenAPI(`https://api.dooray.com`)와 공식 IMAP(`imap.dooray.com:993`)만 사용한다.
+- Dooray 공식 OpenAPI 와 공식 IMAP 만 사용한다. 기본 주소는 `https://api.dooray.com`, `imap.dooray.com:993` 이다.
+- 공공·금융 클라우드처럼 주소가 다른 Dooray 는 `DOORAY_API_BASE`·`DOORAY_IMAP_HOST` 로 바꾼다.
 - NHN Dooray 의 공식 제품이 아니다.
 
 ## 설치
@@ -57,12 +58,15 @@ Dooray 메일 설정에서 IMAP 을 켜고 IMAP 비밀번호를 만든 뒤 `DOOR
 |---|---|---|
 | `DOORAY_API_TOKEN` | 없음 | Dooray API 토큰 |
 | `DOORAY_API_TOKEN_KEYCHAIN` | `dooray-api-token` | macOS 키체인 서비스 이름 |
+| `DOORAY_API_BASE` | `https://api.dooray.com` | API 주소(https, 경로 없이). 예: `https://api.gov-dooray.com`. 파일 리다이렉트는 이 주소의 호스트와 `api.` 를 `file-api.` 로 바꾼 호스트만 따라간다 |
+| `DOORAY_IMAP_HOST` | `imap.dooray.com` | IMAP 호스트(포트 993 고정) |
 | `DOORAY_IMAP_USERNAME` | 없음 | IMAP 로그인(메일 주소 전체) |
 | `DOORAY_IMAP_PASSWORD` | 없음 | IMAP 비밀번호 |
 | `DOORAY_INLINE_MAX_CHARS` | `25000` | 응답이 이 글자 수를 넘으면 파일로 저장하고 경로를 돌려준다. `0` 이면 끈다 |
 | `DOORAY_SCRATCH_DIR` | 시스템 임시 디렉터리 아래 `dooray-mcp` | 자동 저장 파일을 두는 곳. 시작할 때 7일 지난 파일을 지운다 |
 | `DOORAY_OUTPUT_ALLOWED_ROOTS` | 없음 | `output_file` 인자가 추가로 쓸 수 있는 디렉터리(`:` 구분, 절대 경로) |
 | `DOORAY_INPUT_ALLOWED_ROOTS` | 없음 | 설정하면 `body_file`·`content_file`·`file_path` 읽기를 이 디렉터리와 스크래치 디렉터리로 제한 |
+| `DOORAY_MCP_ISSUE_PROMPT` | `1` | `0` 이면 서버 결함으로 보이는 오류에 이슈 제보 안내를 붙이지 않는다 |
 | `LOG_LEVEL` | `INFO` | 로그 수준 |
 
 ## 안전장치
@@ -70,12 +74,16 @@ Dooray 메일 설정에서 IMAP 을 켜고 IMAP 비밀번호를 만든 뒤 `DOOR
 - 수정 도구는 대상을 먼저 읽은 뒤에만 동작하고, 읽은 뒤 서버 쪽 내용이 바뀌었으면 거부한다(`force=true` 로 덮어쓸 때는 버려지는 내용을 스크래치 디렉터리에 남긴다).
 - 나가는 본문에 개인 키 블록이나 사용 중인 API 토큰이 있으면 보내지 않는다.
 - 자격증명 파일(`~/.ssh`, `.env` 등)은 `body_file` 등으로 읽지 않는다.
-- 웹 UI 에서만 되는 기능(드라이브 파일 복사, 프로젝트 태그 수정·삭제, 위키 페이지 삭제)은 제공하지 않는다.
+- 공식 API 에 없는 기능(프로젝트 태그 이름·색 수정과 태그 삭제)은 제공하지 않는다. Dooray 웹 UI 에서 한다.
+- 서버 자체 결함으로 보이는 오류(예상하지 못한 예외, Dooray 응답 형태가 코드의 예상과 다름)에는 이슈 제보 안내를 붙인다.
+  - 에이전트가 사용자에게 제보할지 묻고, 사용자가 원하면 링크를 연다. 자동으로 제출하지 않는다.
+  - 링크에는 서버 버전·도구 이름·고정 진단 코드·Python·mcp·OS 종류만 들어간다. 오류 문구·인자·응답 내용은 넣지 않는다.
+  - Dooray API 오류, 안전장치 거부, 잘못된 인자에는 붙이지 않는다.
 
 ## 도구
 
 <!-- tools:start -->
-도구 113개.
+도구 117개.
 
 #### 공통·주소록
 
@@ -169,6 +177,7 @@ Dooray 메일 설정에서 IMAP 을 켜고 IMAP 비밀번호를 만든 뒤 `DOOR
 | `project_member_list` | 읽기 | List a project's members with their role (admin, member, postuser or leaver), optionally filtered by roles. |
 | `tag_create` | 쓰기 | Create a tag in a project. |
 | `tag_get` | 읽기 | Get one tag's name, color and tag group (null when the tag has no group). |
+| `tag_group_update` | 쓰기 | Set a project tag group's mandatory and/or select-one flag; a flag that is not passed keeps its value. |
 | `tag_list` | 읽기 | List a project's tags with color and tag group. |
 | `template_create` | 쓰기 | Create a task template in a project. |
 | `template_delete` | 삭제·교체 | Delete a task template from a project. |
@@ -184,6 +193,7 @@ Dooray 메일 설정에서 IMAP 을 켜고 IMAP 비밀번호를 만든 뒤 `DOOR
 
 | 도구 | 종류 | 설명 |
 |---|---|---|
+| `drive_file_copy` | 쓰기 | Copy a drive file into a folder; the original stays where it is. |
 | `drive_file_delete` | 삭제·교체 | Move a drive file to the drive's trash (recoverable, the default) or erase it for good with permanent=true (cannot be undone). |
 | `drive_file_get` | 읽기 | Read a drive file's metadata (media='meta', the default) or download its content (media='raw'). |
 | `drive_file_list` | 읽기 | List the files and folders of a drive (not only folders), optionally the children of one folder. |
@@ -214,8 +224,10 @@ Dooray 메일 설정에서 IMAP 을 켜고 IMAP 비밀번호를 만든 뒤 `DOOR
 | `wiki_link_list` | 읽기 | List the shared links of a wiki page (id, scope, includeDescendants, sharedLink). |
 | `wiki_list` | 읽기 | List the wikis this token can access (project wikis and the personal wiki), one page at a time. |
 | `wiki_page_create` | 쓰기 | Create a new page in a wiki under the given parent page, with a subject and a markdown body (inline in page.body or from content_file). |
+| `wiki_page_delete` | 삭제·교체 | Delete one wiki page. |
 | `wiki_page_get` | 읽기 | Read one wiki page: metadata (subject, wikiId, version, parentPageId, files with their pageFileId ids) and its body. |
 | `wiki_page_list` | 읽기 | List the pages one level below a parent page of a wiki (id, subject, creator, wikiId, version, parentPageId, root, createdAt, updatedAt). |
+| `wiki_page_move` | 쓰기 | Move a wiki page under another parent page, optionally into another wiki and to a given sibling position. |
 | `wiki_page_update` | 쓰기 | Replace a wiki page's whole body and/or rename it. |
 | `wiki_personal_get` | 읽기 | Find the caller's personal (private) wiki among the wikis this token can see and return that one wiki object (same shape as a wiki_list item). |
 
@@ -248,12 +260,8 @@ Dooray 메일 설정에서 IMAP 을 켜고 IMAP 비밀번호를 만든 뒤 `DOOR
 
 ## 개발
 
-```bash
-uv sync
-uv run ruff check .
-uv run pytest -q
-uv run python scripts/gen_tools_table.py --write   # 도구 표 갱신
-```
+개발 명령, 실서버 점검, 버전 규칙, 릴리즈 절차는 [CONTRIBUTING.md](CONTRIBUTING.md) 에 있다.
+변경 이력은 [CHANGELOG.md](CHANGELOG.md) 에 있다.
 
 ## 라이선스
 

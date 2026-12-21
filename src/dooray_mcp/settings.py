@@ -3,14 +3,54 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 DEFAULT_API_BASE = "https://api.dooray.com"
+DEFAULT_IMAP_HOST = "imap.dooray.com"
 DEFAULT_INLINE_MAX_CHARS = 25000
 _LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_HOSTNAME = re.compile(rf"^(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})*$")
+
+
+def _api_base(value: str | None) -> str:
+    """``https://host[:port]`` with no path, query, fragment or credentials; the token is sent there."""
+    if value is None:
+        return DEFAULT_API_BASE
+    bad = ValueError(
+        f"DOORAY_API_BASE must be an https origin such as https://api.dooray.com (no path, query or credentials), "
+        f"got {value!r}"
+    )
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        raise bad from None
+    host = (parts.hostname or "").lower()
+    if (
+        parts.scheme.lower() != "https"
+        or not _HOSTNAME.match(host)
+        or parts.username is not None
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+    ):
+        raise bad
+    return f"https://{host}" + (f":{port}" if port is not None else "")
+
+
+def _imap_host(value: str | None) -> str:
+    if value is None:
+        return DEFAULT_IMAP_HOST
+    host = value.lower()
+    if not _HOSTNAME.match(host):
+        raise ValueError(f"DOORAY_IMAP_HOST must be a bare host name such as imap.dooray.com, got {value!r}")
+    return host
 
 
 def _clean(env: Mapping[str, str], name: str) -> str | None:
@@ -49,9 +89,11 @@ class Settings:
     scratch_dir: Path = field(default_factory=default_scratch_dir)
     output_roots: tuple[Path, ...] = ()
     input_roots: tuple[Path, ...] = ()
+    imap_host: str = DEFAULT_IMAP_HOST
     imap_username: str | None = None
     imap_password: str | None = field(default=None, repr=False)
     log_level: str = "INFO"
+    issue_prompt: bool = True
 
     @classmethod
     def from_env(cls, env: Mapping[str, str], token: str) -> Settings:
@@ -69,6 +111,8 @@ class Settings:
         pw = env.get("DOORAY_IMAP_PASSWORD")
         return cls(
             token=token,
+            api_base=_api_base(_clean(env, "DOORAY_API_BASE")),
+            imap_host=_imap_host(_clean(env, "DOORAY_IMAP_HOST")),
             inline_max_chars=inline_max,
             scratch_dir=resolve_dir(scratch) if scratch else default_scratch_dir(),
             output_roots=_roots(_clean(env, "DOORAY_OUTPUT_ALLOWED_ROOTS")),
@@ -76,4 +120,5 @@ class Settings:
             imap_username=_clean(env, "DOORAY_IMAP_USERNAME"),
             imap_password=pw,
             log_level=level if level in _LOG_LEVELS else "INFO",
+            issue_prompt=(_clean(env, "DOORAY_MCP_ISSUE_PROMPT") or "1").lower() not in ("0", "false", "no", "off"),
         )

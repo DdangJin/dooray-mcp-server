@@ -15,10 +15,11 @@ from mcp.server.lowlevel import Server
 from pydantic import ValidationError
 
 from .context import Context
-from .errors import InputError, ToolError
+from .errors import InputError, ResponseShapeError, ToolError
 from .instructions import SERVER_INSTRUCTIONS
 from .registry import REGISTRY, ToolDef, input_schema
 from .reply import Reply
+from .report import issue_notice
 from .safety import check_id
 
 log = logging.getLogger(__name__)
@@ -28,8 +29,15 @@ WEBSITE_URL = "https://github.com/DdangJin/dooray-mcp-server"
 _PASSTHROUGH = (asyncio.CancelledError, KeyboardInterrupt, SystemExit, GeneratorExit)
 
 
-def _error(text: str) -> types.CallToolResult:
-    return types.CallToolResult(content=[types.TextContent(type="text", text=text)], is_error=True)
+def _error(text: str, *notices: str) -> types.CallToolResult:
+    blocks = [types.TextContent(type="text", text=t) for t in (text, *notices)]
+    return types.CallToolResult(content=blocks, is_error=True)
+
+
+def _defect(ctx: Context, name: str, text: str, exc: BaseException) -> types.CallToolResult:
+    if not ctx.settings.issue_prompt:
+        return _error(text)
+    return _error(text, NOTICE_PREFIX + issue_notice(name, exc, server_version()))
 
 
 # ---------------------------------------------------------------------------
@@ -178,11 +186,13 @@ async def dispatch(ctx: Context, name: str, arguments: dict[str, Any] | None) ->
         return _render(ctx, defn, raw, reply)
     except _PASSTHROUGH:
         raise
+    except ResponseShapeError as exc:
+        return _defect(ctx, name, str(exc), exc)
     except ToolError as exc:
         return _error(str(exc))
     except BaseException as exc:  # noqa: BLE001 - B22: nothing may escape as a protocol error
         log.exception("tool %s failed", name)
-        return _error(f"{type(exc).__name__}: {exc}")
+        return _defect(ctx, name, f"{type(exc).__name__}: {exc}", exc)
 
 
 # ---------------------------------------------------------------------------

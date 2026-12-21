@@ -24,8 +24,8 @@ from collections.abc import Callable, Iterable
 from typing import Any, Protocol
 
 from .errors import ToolError
+from .settings import DEFAULT_IMAP_HOST
 
-HOST = "imap.dooray.com"
 PORT = 993
 TIMEOUT = 30
 UID_MAX = 4294967295
@@ -498,17 +498,24 @@ class ImapFactory(Protocol):
     def open_write(self) -> WriteConn: ...
 
 
-def _default_connect() -> Any:
-    return imaplib.IMAP4_SSL(HOST, PORT, ssl_context=ssl.create_default_context(), timeout=TIMEOUT)
-
-
 class DoorayImapFactory:
-    """The only code that opens a real IMAP connection: ``imap.dooray.com:993`` with a verifying TLS context."""
+    """The only code that opens a real IMAP connection: ``host:993`` with a verifying TLS context."""
 
-    def __init__(self, username: str, password: str, *, connect: Callable[[], Any] | None = None) -> None:
+    def __init__(
+        self,
+        username: str,
+        password: str,
+        *,
+        host: str = DEFAULT_IMAP_HOST,
+        connect: Callable[[], Any] | None = None,
+    ) -> None:
+        self._host = host
         self._username = username
         self._password = password
-        self._connect = connect or _default_connect
+        self._connect = connect or self._default_connect
+
+    def _default_connect(self) -> Any:
+        return imaplib.IMAP4_SSL(self._host, PORT, ssl_context=ssl.create_default_context(), timeout=TIMEOUT)
 
     def _scrub(self, text: str) -> str:
         return text.replace(self._password, "<hidden>") if self._password else text
@@ -517,7 +524,7 @@ class DoorayImapFactory:
         try:
             raw = self._connect()
         except OSError as exc:
-            raise MailError(f"Cannot connect to {HOST}:{PORT}: {self._scrub(str(exc))}") from None
+            raise MailError(f"Cannot connect to {self._host}:{PORT}: {self._scrub(str(exc))}") from None
         try:
             raw.login(self._username, self._password)
         except imaplib.IMAP4.error as exc:

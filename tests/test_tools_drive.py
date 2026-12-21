@@ -678,3 +678,24 @@ def test_ids_with_path_characters_are_rejected_at_dispatch(tmp_path):
     rec, _, result = run(tmp_path, {}, "drive_file_get", {"file_id": "../x"})
     assert result.is_error and rec.requests == []
     assert re.search(r"file_id", texts(result)[0])
+
+
+# -- copy -------------------------------------------------------------------------------
+
+
+def test_file_copy_names_the_destination_drive(tmp_path):
+    routes = {f"POST /drive/v1/drives/{D}/files/{F}/copy": api_ok(None)}
+    rec, _, result = run(tmp_path, routes, "drive_file_copy",
+                         {"drive_id": D, "file_id": F, "destination_folder_id": PARENT})
+    assert data_of(result) == {"done": True}
+    assert body(rec.requests[-1]) == {"destinationDriveId": D, "destinationFileId": PARENT}
+    assert any("drive_file_list" in t for t in texts(result)[1:])
+
+
+def test_file_copy_into_another_drive_and_with_a_derived_source_drive(tmp_path):
+    routes = {**meta_route(), f"POST /drive/v1/drives/{D}/files/{F}/copy": api_ok(None)}
+    rec, _, result = run(tmp_path, routes, "drive_file_copy",
+                         {"file_id": F, "destination_folder_id": PARENT, "destination_drive_id": OTHER_D})
+    data_of(result)
+    assert rec.calls() == [f"GET /drive/v1/files/{F}", f"POST /drive/v1/drives/{D}/files/{F}/copy"]
+    assert body(rec.requests[-1]) == {"destinationDriveId": OTHER_D, "destinationFileId": PARENT}

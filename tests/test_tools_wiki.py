@@ -78,13 +78,13 @@ def notices_of(result) -> list[str]:
 # schema
 
 
-def test_registers_fourteen_wiki_tools_with_catalogue_kinds():
+def test_registers_sixteen_wiki_tools_with_catalogue_kinds():
     kinds = {
         "wiki_list": "read", "wiki_personal_get": "read", "wiki_page_list": "read", "wiki_page_get": "read",
         "wiki_page_create": "write", "wiki_page_update": "write", "wiki_file_upload": "write",
         "wiki_file_delete": "destructive", "wiki_comment_list": "read", "wiki_comment_get": "read",
         "wiki_comment_create": "write", "wiki_comment_update": "write", "wiki_comment_delete": "destructive",
-        "wiki_link_list": "read",
+        "wiki_link_list": "read", "wiki_page_delete": "destructive", "wiki_page_move": "write",
     }
     assert {n: d.kind for n, d in REGISTRY.items() if n.startswith("wiki_")} == kinds
 
@@ -705,3 +705,126 @@ def test_link_list_verifies_explicit_wiki(tmp_path):
 def test_link_list_derives_wiki(tmp_path):
     rec = Recorder({f"GET {P_LOOKUP}": api_ok(page_result()), f"GET {P_SCOPED}/shared-links": api_ok([])})
     assert data_of(call_tool(make_ctx(rec, tmp_path), "wiki_link_list", {"page_id": PAGE})) == []
+
+
+# ---------------------------------------------------------------------------
+# page delete and move
+
+CHILD = "9000000000000000003"
+TARGET = "9000000000000000004"
+GRAND = "9000000000000000005"
+P_LIST = f"/wiki/v1/wikis/{WIKI}/pages"
+
+
+def _page_delete_routes(page, children=(), delete=None):
+    return {
+        f"GET {P_SCOPED}": page,
+        f"GET {P_LOOKUP}": page,
+        f"GET {P_LIST}": api_ok([{"id": c, "wikiId": WIKI, "parentPageId": PAGE} for c in children]),
+        f"DELETE {P_SCOPED}": delete or api_ok(None),
+    }
+
+
+def test_page_delete_requires_a_prior_read(tmp_path):
+    rec = Recorder(_page_delete_routes(api_ok(page_result())))
+    text = error_text(call_tool(make_ctx(rec, tmp_path), "wiki_page_delete", {"page_id": PAGE, "wiki_id": WIKI}))
+    assert "wiki_page_get" in text and "force=true" in text
+    assert not any(r.method == "DELETE" for r in rec.requests)
+
+
+def test_page_delete_after_read_snapshots_body_and_reports_reattached_children(tmp_path):
+    rec = Recorder(_page_delete_routes(api_ok(page_result(content="keep me")), children=(CHILD, TARGET)))
+    ctx = make_ctx(rec, tmp_path)
+    data_of(call_tool(ctx, "wiki_page_get", {"page_id": PAGE, "wiki_id": WIKI}))
+    result = call_tool(ctx, "wiki_page_delete", {"page_id": PAGE})
+    data = data_of(result)
+    assert data["deleted"] is True and data["pageId"] == PAGE and data["wikiId"] == WIKI
+    assert data["childrenMovedTo"] == PARENT and data["childCount"] == 2
+    assert rec.calls()[-1] == f"DELETE {P_SCOPED}"
+    listing = next(r for r in rec.requests if r.url.path == P_LIST)
+    assert dict(listing.url.params) == {"parentPageId": PAGE}
+    snap = data["snapshot"]
+    assert snap and open(snap, encoding="utf-8").read().startswith("keep me")
+    assert any("2 child page(s)" in n and PARENT in n for n in notices_of(result))
+
+
+def test_page_delete_refuses_a_page_changed_since_the_read_unless_forced(tmp_path):
+    pages = seq(api_ok(page_result(content="old")), api_ok(page_result(content="new", version=4)))
+    rec = Recorder({**_page_delete_routes(None), f"GET {P_SCOPED}": pages})
+    ctx = make_ctx(rec, tmp_path)
+    data_of(call_tool(ctx, "wiki_page_get", {"page_id": PAGE, "wiki_id": WIKI}))
+    text = error_text(call_tool(ctx, "wiki_page_delete", {"page_id": PAGE, "wiki_id": WIKI}))
+    assert "changed since" in text
+    assert not any(r.method == "DELETE" for r in rec.requests)
+    data_of(call_tool(ctx, "wiki_page_delete", {"page_id": PAGE, "wiki_id": WIKI, "force": True}))
+    assert rec.calls()[-1] == f"DELETE {P_SCOPED}"
+
+
+def test_page_delete_refuses_the_root_page_even_with_force(tmp_path):
+    root = api_ok({**page_result(), "root": True, "parentPageId": None})
+    rec = Recorder(_page_delete_routes(root))
+    text = error_text(call_tool(make_ctx(rec, tmp_path), "wiki_page_delete",
+                                {"page_id": PAGE, "wiki_id": WIKI, "force": True}))
+    assert "root page" in text
+    assert not any(r.method == "DELETE" for r in rec.requests)
+
+
+def test_page_delete_under_the_wrong_wiki_names_the_real_one(tmp_path):
+    rec = Recorder({
+        f"GET /wiki/v1/wikis/{WIKI2}/pages/{PAGE}": api_fail(404, -1, "none"),
+        f"GET {P_LOOKUP}": api_ok(page_result()),
+    })
+    text = error_text(call_tool(make_ctx(rec, tmp_path), "wiki_page_delete",
+                                {"page_id": PAGE, "wiki_id": WIKI2, "force": True}))
+    assert f"belongs to wiki '{WIKI}'" in text
+    assert not any(r.method == "DELETE" for r in rec.requests)
+
+
+def _move_routes(after_parent, ancestors=None):
+    routes = {
+        f"POST {P_SCOPED}/move": api_ok({"id": PAGE}),
+        f"GET {P_LOOKUP}": api_ok(page_result()),
+        f"GET {P_SCOPED}": api_ok({**page_result(), "parentPageId": after_parent}),
+    }
+    for page_id, parent in (ancestors or {}).items():
+        routes[f"GET /wiki/v1/wikis/{WIKI}/pages/{page_id}"] = api_ok(
+            {"id": page_id, "wikiId": WIKI, "parentPageId": parent, "root": parent is None})
+    return routes
+
+
+def test_page_move_sends_the_target_and_confirms_the_new_parent(tmp_path):
+    rec = Recorder(_move_routes(TARGET, {TARGET: GRAND, GRAND: None}))
+    result = call_tool(make_ctx(rec, tmp_path), "wiki_page_move",
+                       {"page_id": PAGE, "wiki_id": WIKI, "target_parent_page_id": TARGET})
+    data = data_of(result)
+    assert data["moved"] is True and data["parentPageId"] == TARGET
+    move = next(r for r in rec.requests if r.method == "POST")
+    assert body_of(move) == {"targetParentPageId": TARGET}
+
+
+def test_page_move_passes_the_optional_fields(tmp_path):
+    rec = Recorder(_move_routes(TARGET, {TARGET: None}))
+    data_of(call_tool(make_ctx(rec, tmp_path), "wiki_page_move", {
+        "page_id": PAGE, "wiki_id": WIKI, "target_parent_page_id": TARGET, "with_children": False,
+        "before_page_id": "0"}))
+    move = next(r for r in rec.requests if r.method == "POST")
+    assert body_of(move) == {"targetParentPageId": TARGET, "withChildren": False, "beforePageId": "0"}
+
+
+def test_page_move_refuses_a_target_inside_the_page_itself(tmp_path):
+    rec = Recorder(_move_routes(TARGET, {TARGET: CHILD, CHILD: PAGE, PAGE: GRAND, GRAND: None}))
+    ctx = make_ctx(rec, tmp_path)
+    for target in (PAGE, TARGET):
+        text = error_text(call_tool(ctx, "wiki_page_move",
+                                    {"page_id": PAGE, "wiki_id": WIKI, "target_parent_page_id": target}))
+        assert "under itself" in text
+    assert not any(r.method == "POST" for r in rec.requests)
+
+
+def test_page_move_reports_a_move_the_server_did_not_apply(tmp_path):
+    rec = Recorder(_move_routes(PARENT, {TARGET: None}))
+    result = call_tool(make_ctx(rec, tmp_path), "wiki_page_move",
+                       {"page_id": PAGE, "wiki_id": WIKI, "target_parent_page_id": TARGET})
+    data = data_of(result)
+    assert data["moved"] is False and data["parentPageId"] == PARENT
+    assert any("NOT under" in n for n in notices_of(result))

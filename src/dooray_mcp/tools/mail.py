@@ -108,7 +108,7 @@ def _factory(ctx: Context, tool_name: str, verb: str) -> ImapFactory:
         )
     if ctx.imap is not None:
         return ctx.imap
-    return DoorayImapFactory(username, settings.imap_password)
+    return DoorayImapFactory(username, settings.imap_password, host=settings.imap_host)
 
 
 # ---------------------------------------------------------------------------
