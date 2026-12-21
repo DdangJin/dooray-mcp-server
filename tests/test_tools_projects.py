@@ -716,14 +716,20 @@ def test_milestone_create_uses_wire_keys(tmp_path):
     assert body_of(result) == {"id": MS}
 
 
-def test_milestone_update_sends_only_given_fields_and_refuses_empty(tmp_path):
+def test_milestone_update_merges_current_fields_and_refuses_empty(tmp_path):
+    # The PUT is refused (HTTP 400) without status, so omitted fields are filled from the current milestone.
+    current = {"id": MS, "name": "Sprint 1", "status": "open", "startedAt": "2026-06-01+09:00",
+               "endedAt": "2026-06-15+09:00", "closedAt": None}
     rec, result = run(
         tmp_path,
-        {f"PUT {BASE}/milestones/{MS}": api_ok(None)},
+        {f"GET {BASE}/milestones/{MS}": api_ok(current), f"PUT {BASE}/milestones/{MS}": api_ok(None)},
         "milestone_update",
-        {"project_id": PID, "milestone_id": MS, "status": "closed", "ended_at": "2026-06-30+09:00"},
+        {"project_id": PID, "milestone_id": MS, "name": "Sprint 1b", "ended_at": "2026-06-30+09:00"},
     )
-    assert sent(rec) == {"status": "closed", "endedAt": "2026-06-30+09:00"}
+    assert not result.is_error, texts(result)
+    assert rec.calls() == [f"GET {BASE}/milestones/{MS}", f"PUT {BASE}/milestones/{MS}"]
+    assert sent(rec) == {"name": "Sprint 1b", "status": "open", "startedAt": "2026-06-01+09:00",
+                         "endedAt": "2026-06-30+09:00"}
     rec, empty = run(
         tmp_path,
         {f"PUT {BASE}/milestones/{MS}": api_ok(None)},

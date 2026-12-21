@@ -1069,8 +1069,8 @@ class MilestoneUpdateArgs(Args):
     idempotent=True,
     description=(
         "Change a milestone's name, status or period; at least one of name, status, started_at, ended_at is "
-        "required. Only the fields you send are sent, and whether an omitted field keeps its current value is not "
-        "confirmed, so resend the values you want to keep. Returns the API result."
+        "required. Omitted fields keep their current values: the tool reads the milestone first and sends all four "
+        "fields, because the API refuses an update without status. Returns the API result."
     ),
 )
 async def milestone_update(ctx: Context, args: MilestoneUpdateArgs) -> Reply:
@@ -1086,7 +1086,11 @@ async def milestone_update(ctx: Context, args: MilestoneUpdateArgs) -> Reply:
     }
     if not payload:
         raise InputError("milestone_update needs at least one of name, status, started_at or ended_at to change.")
-    result = await ctx.http.put(f"{_base(args.project_id)}/milestones/{args.milestone_id}", json=payload)
+    path = f"{_base(args.project_id)}/milestones/{args.milestone_id}"
+    current = await ctx.http.get(path) or {}
+    body = {key: current.get(key) for key in ("name", "status", "startedAt", "endedAt") if current.get(key) is not None}
+    body.update(payload)
+    result = await ctx.http.put(path, json=body)
     return _written(result)
 
 
