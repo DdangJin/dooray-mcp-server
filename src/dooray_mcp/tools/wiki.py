@@ -398,9 +398,8 @@ class PageCreateArgs(Args):
     idempotent=False,
     description=(
         "Create a new page in a wiki under the given parent page, with a subject and a markdown body (inline in "
-        "page.body or from content_file). Note: wiki pages cannot be deleted through the API (web UI only), so "
-        "every page created here, including test pages, stays. Returns the API result for the new page; read the "
-        "page back with wiki_page_get."
+        "page.body or from content_file). Returns the API result for the new page; read the page back with "
+        "wiki_page_get. To remove a page, use wiki_page_delete."
     ),
 )
 async def wiki_page_create(ctx: Context, args: PageCreateArgs) -> Reply:
